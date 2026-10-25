@@ -491,7 +491,7 @@ const commonProductColors = [
 
 const clothingSubcategories = ["Deportivo", "Urbano"];
 const baseProductSubcategories = {
-  Accesorios: ["Bijouterie", "Gorras", "Lentes", "Medias"],
+  Accesorios: ["Gorras", "Medias", "Mochilas", "Morrales", "Bolsos"],
   Camperas: clothingSubcategories,
   Conjuntos: clothingSubcategories,
   Hoodies: clothingSubcategories,
@@ -5378,7 +5378,8 @@ function productSubcategories(category = "all") {
         .map((product) => product.subcategory)
         .filter(Boolean),
     ]),
-  ].sort((a, b) => a.localeCompare(b, "es"));
+  ].filter((subcategory) => selectedCategory !== "Accesorios" || !["bijouterie", "lentes"].includes(categoryKey(subcategory)))
+    .sort((a, b) => a.localeCompare(b, "es"));
 }
 
 function isAccessoryCategory(category) {
