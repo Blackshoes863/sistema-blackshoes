@@ -446,6 +446,7 @@ const categoryPrefixes = {
   Camperas: "C",
   Conjuntos: "O",
   Hoodies: "H",
+  Ojotas: "F",
   Pantalones: "P",
   Remeras: "R",
   RompeVientos: "M",
@@ -458,6 +459,7 @@ const baseProductCategories = [
   "Camperas",
   "Conjuntos",
   "Hoodies",
+  "Ojotas",
   "Pantalones",
   "Remeras",
   "RompeVientos",
@@ -495,6 +497,7 @@ const baseProductSubcategories = {
   Camperas: clothingSubcategories,
   Conjuntos: clothingSubcategories,
   Hoodies: clothingSubcategories,
+  Ojotas: clothingSubcategories,
   Pantalones: clothingSubcategories,
   Remeras: clothingSubcategories,
   RompeVientos: clothingSubcategories,
@@ -1094,7 +1097,7 @@ const shoeSizeOptions = baseShoeSizeOptions.flatMap((size, index) =>
 
 function productSuggestedSizes(category = document.getElementById("productCategory")?.value || "") {
   const normalized = canonicalProductCategory(category);
-  if (normalized === "Zapatillas") return shoeSizeOptions;
+  if (normalized === "Zapatillas" || normalized === "Ojotas") return shoeSizeOptions;
   if (normalized === "Accesorios") return accessorySizeOptions;
   if (baseProductCategories.includes(normalized) && normalized !== "Accesorios") return clothingSizeOptions;
   return [];

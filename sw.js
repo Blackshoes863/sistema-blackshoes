@@ -1,4 +1,4 @@
-const CACHE_NAME = "blackshoes-control-v113";
+const CACHE_NAME = "blackshoes-control-v114";
 const ASSETS = [
   "./",
   "./index.html",
@@ -12,7 +12,7 @@ const ASSETS = [
   "./assets/lucide-chevron-right.svg",
   "./assets/whatsapp.svg",
   "./styles.css?v=99",
-  "./app.js?v=291",
+  "./app.js?v=292",
   "./manifest.json?v=6",
   "./assets/blackshoes-header-logo.png",
   "./assets/blackshoes-logo.png",
