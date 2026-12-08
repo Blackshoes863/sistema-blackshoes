@@ -5222,11 +5222,76 @@ function posProductCodeMatches(query = "") {
     .slice(0, 12);
 }
 
-function renderPosProductCodeSuggestions() {
+const posProductSearchCache = new Map();
+const posProductSearchLoads = new Map();
+let posProductSearchRevision = 0;
+let posProductSuggestionsRequest = 0;
+let posProductAddInProgress = false;
+
+function posProductSearchQuery(value = "") {
+  return String(value || "").trim().split(" - ")[0].trim().toLowerCase();
+}
+
+async function loadPosProducts(query, { exact = false, force = false } = {}) {
+  const code = posProductSearchQuery(query);
+  if (!code) return [];
+  if (!cloudEnabledWithSession()) {
+    return state.products.filter((product) => exact
+      ? posProductSearchQuery(product.code) === code
+      : posProductSearchQuery(product.code).startsWith(code)).slice(0, 12);
+  }
+  const owner = supabaseSession?.user?.id || "";
+  const key = `${owner}:${exact ? "exact" : "prefix"}:${code}`;
+  const cached = posProductSearchCache.get(key);
+  if (!force && cached && Date.now() - cached.loadedAt < 30000) return cached.rows;
+  if (posProductSearchLoads.has(key)) return posProductSearchLoads.get(key);
+  const revision = posProductSearchRevision;
+  const client = supabaseClient;
+  const load = (async () => {
+    const escapedCode = code.replace(/[\\%_]/g, "\\$&");
+    const { data, error } = await client.from("products")
+      .select("*,product_categories(name),product_subcategories(name),product_variants(id,size,current_stock,active,archived_at,sort_order),product_images(id,storage_path,public_url,alt_text,is_primary,sort_order,archived_at)")
+      .is("archived_at", null)
+      .neq("sku", "MANUAL_INTERNAL")
+      .ilike("sku", exact ? escapedCode : `${escapedCode}%`)
+      .order("sku", { ascending: true })
+      .limit(exact ? 1 : 12);
+    if (error) throw new Error(`buscar codigo: ${error.message}`);
+    if (revision !== posProductSearchRevision || client !== supabaseClient
+      || owner !== (supabaseSession?.user?.id || "") || !cloudEnabledWithSession()) return [];
+    const rows = mergeCloudProductsIntoState(data || []);
+    if (posProductSearchCache.size >= 100) posProductSearchCache.delete(posProductSearchCache.keys().next().value);
+    posProductSearchCache.set(key, { rows, loadedAt: Date.now() });
+    return rows;
+  })();
+  posProductSearchLoads.set(key, load);
+  try { return await load; }
+  finally { if (posProductSearchLoads.get(key) === load) posProductSearchLoads.delete(key); }
+}
+
+async function renderPosProductCodeSuggestions() {
+  const requestId = ++posProductSuggestionsRequest;
   const input = document.getElementById("productSearch");
   const panel = document.getElementById("posProductSuggestions");
   if (!input || !panel) return;
-  const products = posProductCodeMatches(input.value);
+  const query = posProductSearchQuery(input.value);
+  if (!query) { closePosProductCodeSuggestions(); return; }
+  let products = posProductCodeMatches(input.value);
+  if (cloudEnabledWithSession()) {
+    panel.classList.add("open");
+    panel.innerHTML = '<div class="empty-state compact-empty" role="status">Buscando codigos...</div>';
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    if (requestId !== posProductSuggestionsRequest) return;
+    try { products = await loadPosProducts(query); }
+    catch (error) {
+      if (requestId !== posProductSuggestionsRequest || document.getElementById("productSearch") !== input || posProductSearchQuery(input.value) !== query) return;
+      panel.innerHTML = '<div class="empty-state compact-empty" role="status">No pude buscar codigos. Volve a intentar.</div>';
+      console.warn("POS product search failed", error);
+      return;
+    }
+    if (requestId !== posProductSuggestionsRequest || document.getElementById("productSearch") !== input || posProductSearchQuery(input.value) !== query) return;
+    if (products.some((product) => posProductSearchQuery(product.code) === query)) products = [];
+  }
   panel.classList.toggle("open", products.length > 0);
   panel.innerHTML = products.map((product) => {
     const categoryLabel = `${product.category}${product.subcategory ? ` / ${product.subcategory}` : ""}`;
@@ -5240,6 +5305,7 @@ function renderPosProductCodeSuggestions() {
 }
 
 function closePosProductCodeSuggestions() {
+  posProductSuggestionsRequest += 1;
   const panel = document.getElementById("posProductSuggestions");
   if (!panel) return;
   panel.classList.remove("open");
@@ -5271,8 +5337,24 @@ async function updatePosSizeSelect({ focusIfAvailable = false } = {}) {
   const select = document.getElementById("productSize");
   const input = document.getElementById("productSearch");
   if (!select || !input) return;
-  const product = productByCodeQuery(input.value);
+  const query = posProductSearchQuery(input.value);
+  let product = productByCodeQuery(input.value);
   const selected = String(select.value || "").trim().toUpperCase();
+  if (cloudEnabledWithSession() && query) {
+    select.innerHTML = '<option value="">Buscando producto...</option>';
+    select.disabled = true;
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    if (requestId !== posSizeHydrationRequest) return;
+    try { product = (await loadPosProducts(query, { exact: true }))[0] || null; }
+    catch (error) {
+      if (requestId !== posSizeHydrationRequest || document.getElementById("productSearch") !== input || posProductSearchQuery(input.value) !== query) return;
+      select.innerHTML = '<option value="">No pude leer el producto</option>';
+      select.classList.remove("is-active");
+      console.warn("POS exact product search failed", error);
+      return;
+    }
+    if (requestId !== posSizeHydrationRequest || document.getElementById("productSearch") !== input || posProductSearchQuery(input.value) !== query) return;
+  }
   if (productNeedsCloudVariantHydration(product)) {
     select.innerHTML = '<option value="">Cargando talles...</option>';
     select.disabled = true;
@@ -5282,13 +5364,45 @@ async function updatePosSizeSelect({ focusIfAvailable = false } = {}) {
     } catch (error) {
       console.warn("POS product variants hydration failed", error);
     }
-    if (requestId !== posSizeHydrationRequest) return;
+    if (requestId !== posSizeHydrationRequest || document.getElementById("productSearch") !== input || posProductSearchQuery(input.value) !== query) return;
   }
   const enabled = Boolean(productHasSizeVariants(product));
   select.innerHTML = posSizeOptions(product, selected);
   select.disabled = !enabled;
   select.classList.toggle("is-active", enabled);
   if (enabled && focusIfAvailable && document.activeElement === input) select.focus();
+}
+
+async function addPosProductFromSearch() {
+  if (posProductAddInProgress) return;
+  const input = document.getElementById("productSearch");
+  const cart = activeCart();
+  const query = posProductSearchQuery(input?.value);
+  if (!cart || !query) return;
+  const quantity = Number(document.getElementById("productQty")?.value || 1);
+  const size = document.getElementById("productSize")?.value || "";
+  const button = document.getElementById("addProductCart");
+  posProductAddInProgress = true;
+  if (button) button.disabled = true;
+  try {
+    const product = cloudEnabledWithSession()
+      ? (await loadPosProducts(query, { exact: true, force: true }))[0]
+      : productByCodeQuery(query);
+    if (document.getElementById("productSearch") !== input || posProductSearchQuery(input.value) !== query || activeCart()?.id !== cart.id) return;
+    if (!product) { showActionToast("No encontre ese codigo de producto."); return; }
+    if (productHasSizeVariants(product) && !size) {
+      await updatePosSizeSelect();
+      document.getElementById("productSize")?.focus();
+      showActionToast("Elegi el talle para agregar el producto.");
+      return;
+    }
+    await addProductToCart(cart.id, product.id, quantity, size);
+  } catch (error) {
+    alert(`No pude buscar el producto en Supabase: ${error.message}`);
+  } finally {
+    posProductAddInProgress = false;
+    if (button) button.disabled = false;
+  }
 }
 
 function productSearchOptions(products = state.products) {
@@ -6213,6 +6327,9 @@ function prefetchAdjacentCloudProductsPages(filters = state.productFilters || {}
 }
 
 function invalidateCloudProductsCache() {
+  posProductSearchRevision += 1;
+  posProductSearchCache.clear();
+  posProductSearchLoads.clear();
   cloudProductsRevision += 1;
   cloudProductsCache.clear();
   cloudProductsLoads.clear();
@@ -12668,11 +12785,7 @@ document.addEventListener("click", async (event) => {
   if (!event.target.closest(".customer-sale-field") && !event.target.closest(".online-customer-field") && !event.target.closest(".province-suggest-field")) closeCustomerInlineSuggestions();
   if (!event.target.closest(".product-code-field")) closePosProductCodeSuggestions();
   if (event.target.id === "addProductCart") {
-    const cart = activeCart();
-    const product = productByCodeQuery(document.getElementById("productSearch").value);
-    const quantity = Number(document.getElementById("productQty").value || 1);
-    const size = document.getElementById("productSize")?.value || "";
-    if (cart && product) await addProductToCart(cart.id, product.id, quantity, size);
+    await addPosProductFromSearch();
   }
   if (event.target.id === "finalizeCart") {
     const cart = activeCart();
@@ -13320,6 +13433,11 @@ document.addEventListener("visibilitychange", () => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.target.id === "productSearch" && event.key === "Enter") {
+    event.preventDefault();
+    void addPosProductFromSearch();
+    return;
+  }
   if (event.key !== "Escape") return;
   if (document.getElementById("productModal").classList.contains("open")) closeProductModal();
   if (document.getElementById("priceUpdateModal").classList.contains("open")) closePriceUpdateModal();

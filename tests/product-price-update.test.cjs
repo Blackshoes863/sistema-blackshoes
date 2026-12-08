@@ -180,6 +180,7 @@ test("invalidar la cache descarta respuestas viejas sin borrar una carga nueva",
   const c = vm.createContext({
     state: { productFilters: {}, productPage: 1 },
     cloudProductsCache: new Map(), cloudProductsLoads: new Map(), cloudProductsFailures: new Map(), cloudProductsMetaCache: new Map(),
+    posProductSearchRevision: 0, posProductSearchCache: new Map(), posProductSearchLoads: new Map(),
     cloudEnabledWithSession: () => true,
     cloudProductsRequest: () => ({ page: 1, pageSize: 30 }), cloudProductsKey: () => "page-1",
     rememberCloudProductsMeta() {}, persistStateLocalOnly() {}, console,
