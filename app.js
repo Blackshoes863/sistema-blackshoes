@@ -5207,6 +5207,29 @@ function productByQuery(query) {
   );
 }
 
+const posEntryDrafts = new Map();
+
+function posEntryDraft(cart = activeCart()) {
+  if (!cart) return { code: "", size: "", quantity: "1" };
+  const key = `${supabaseSession?.user?.id || "local"}:${cart.id}`;
+  if (!posEntryDrafts.has(key)) posEntryDrafts.set(key, { code: "", size: "", quantity: "1" });
+  return posEntryDrafts.get(key);
+}
+
+function rememberPosEntryField(field) {
+  if (!field || !["productSearch", "productSize", "productQty"].includes(field.id)) return;
+  const draft = posEntryDraft();
+  if (field.id === "productSearch") {
+    if (posProductSearchQuery(draft.code) !== posProductSearchQuery(field.value)) {
+      draft.size = "";
+      const sizeSelect = document.getElementById("productSize");
+      if (sizeSelect) sizeSelect.value = "";
+    }
+    draft.code = field.value;
+  } else if (field.id === "productSize") draft.size = field.value;
+  else draft.quantity = field.value;
+}
+
 function productByCodeQuery(query) {
   const code = String(query || "").trim().split(" - ")[0].trim().toLowerCase();
   if (!code) return null;
@@ -5315,6 +5338,7 @@ function closePosProductCodeSuggestions() {
 function selectPosProductCode(code) {
   const input = document.getElementById("productSearch");
   if (input) input.value = code;
+  rememberPosEntryField(input);
   closePosProductCodeSuggestions();
   updateLocalAccessorySubcategorySelect({ focusIfAvailable: true });
   void updatePosSizeSelect({ focusIfAvailable: true });
@@ -5332,14 +5356,14 @@ function posSizeOptions(product, selected = "") {
 
 let posSizeHydrationRequest = 0;
 
-async function updatePosSizeSelect({ focusIfAvailable = false } = {}) {
+async function updatePosSizeSelect({ focusIfAvailable = false, selectedSize = null } = {}) {
   const requestId = ++posSizeHydrationRequest;
   const select = document.getElementById("productSize");
   const input = document.getElementById("productSearch");
   if (!select || !input) return;
   const query = posProductSearchQuery(input.value);
   let product = productByCodeQuery(input.value);
-  const selected = String(select.value || "").trim().toUpperCase();
+  const selected = String(selectedSize ?? select.value ?? "").trim().toUpperCase();
   if (cloudEnabledWithSession() && query) {
     select.innerHTML = '<option value="">Buscando producto...</option>';
     select.disabled = true;
@@ -7093,6 +7117,7 @@ async function addProductToCart(cartId, productId, quantity = 1, size = "") {
       tracksStock: product.tracksStock,
     });
   }
+  Object.assign(posEntryDraft(cart), { code: "", size: "", quantity: "1" });
   saveUiState();
   render();
 }
@@ -9174,6 +9199,7 @@ function cartItemMetaLabel(item) {
 }
 
 function renderCartWorkspace(cart) {
+  const entryDraft = posEntryDraft(cart);
   const methods = saleLocalPaymentOptions(cart.paymentMethod || "");
   const linkedCustomer = state.customers.find((customer) => customer.id === cart.customerId);
   const subtotal = cartSubtotal(cart);
@@ -9212,11 +9238,11 @@ function renderCartWorkspace(cart) {
             ${linkedCustomer ? `<small>Vinculado a ${htmlAttr(customerDisplayLabel(linkedCustomer))}</small>` : ""}
           </div>
           <div class="product-code-field">
-            <input id="productSearch" placeholder="Código" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" data-no-browser-autofill>
+            <input id="productSearch" value="${htmlAttr(entryDraft.code)}" placeholder="Código" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" data-no-browser-autofill>
             <div class="product-code-suggestions" id="posProductSuggestions"></div>
           </div>
-          <select id="productSize" disabled><option value="">Talle</option></select>
-          <input id="productQty" type="number" min="1" value="1" aria-label="Cantidad">
+          <select id="productSize" disabled>${posSizeOptions(productByCodeQuery(entryDraft.code), entryDraft.size)}</select>
+          <input id="productQty" type="number" min="1" value="${htmlAttr(entryDraft.quantity)}" aria-label="Cantidad">
           <button class="primary" id="addProductCart">Agregar Producto</button>
           <button class="secondary" id="addManualItem">Agregar Manual</button>
         </div>
@@ -9255,6 +9281,7 @@ function renderCartWorkspace(cart) {
       </aside>
     </div>
   `;
+  if (state.activeView === "pos") void updatePosSizeSelect({ selectedSize: entryDraft.size });
 }
 
 function updateCartPaymentPreview(cart = activeCart()) {
@@ -12886,6 +12913,7 @@ function defaultExpenseFilters() {
 }
 
 document.addEventListener("input", (event) => {
+  rememberPosEntryField(event.target);
   if (event.target.matches(".money-field input")) {
     prepareMoneyInput(event.target);
   }
@@ -13137,6 +13165,7 @@ document.addEventListener("mousedown", (event) => {
 });
 
 document.addEventListener("change", async (event) => {
+  rememberPosEntryField(event.target);
   if (event.target.id === "productImageFiles") {
     await addProductImageFiles(event.target.files);
     event.target.value = "";

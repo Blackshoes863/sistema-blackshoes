@@ -4,7 +4,7 @@ const { join } = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
 const source = readFileSync(join(__dirname, "..", "app.js"), "utf8");
-const search = source.slice(source.indexOf("function productByCodeQuery("), source.indexOf("function productSearchOptions("));
+const search = source.slice(source.indexOf("const posEntryDrafts ="), source.indexOf("function productSearchOptions("));
 const htmlAttr = source.slice(source.indexOf("function htmlAttr("), source.indexOf("function showActionToast("));
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -61,6 +61,63 @@ function setup() {
   `, context);
   return { context, elements, calls, added, notices, handle: fn => { handler = fn; }, advance: ms => { clock += ms; } };
 }
+
+test("conserva codigo, talle y cantidad por venta y separa usuarios", () => {
+  const h = setup();
+  h.elements.productSearch.value = "Z001";
+  h.context.rememberPosEntryField(h.elements.productSearch);
+  h.elements.productSize.value = "41";
+  h.context.rememberPosEntryField(h.elements.productSize);
+  h.elements.productQty.value = "3";
+  h.context.rememberPosEntryField(h.elements.productQty);
+  const firstCart = h.context.state.carts[0];
+  h.context.state.carts[0] = { id: "cart-2", items: [] };
+  assert.equal(h.context.posEntryDraft().code, "");
+  h.context.state.carts[0] = firstCart;
+  assert.deepEqual(JSON.parse(JSON.stringify(h.context.posEntryDraft())), { code: "Z001", size: "41", quantity: "3" });
+  h.elements.productSearch.value = "F001";
+  h.context.rememberPosEntryField(h.elements.productSearch);
+  assert.equal(h.context.posEntryDraft().size, "");
+  assert.equal(h.elements.productSize.value, "");
+  h.context.supabaseSession = { user: { id: "other-user" } };
+  assert.equal(h.context.posEntryDraft().code, "");
+});
+
+test("redibujar Venta Local restaura el borrador y revalida los talles remotos", async () => {
+  const h = setup();
+  Object.assign(h.context, {
+    saleLocalPaymentOptions: () => "", cartSubtotal: () => 0, cartTotal: () => 0,
+    cartPaidAmount: () => 0, cartOutstandingDebt: () => 0, cartItemMetaLabel: () => "",
+  });
+  h.context.state.customers = [];
+  h.context.state.activeView = "pos";
+  vm.runInContext(source.slice(source.indexOf("function renderCartWorkspace("), source.indexOf("function updateCartPaymentPreview(")), h.context);
+  const workspace = {};
+  Object.defineProperty(workspace, "innerHTML", {
+    set(html) {
+      this.html = html;
+      for (const id of ["productSearch", "productQty"]) {
+        h.elements[id] = { ...h.elements[id], value: html.match(new RegExp(`id="${id}"[^>]*value="([^"]*)"`))[1] };
+      }
+      h.elements.productSize = { ...h.elements.productSize, value: "" };
+    },
+  });
+  h.elements.cartWorkspace = workspace;
+  Object.assign(h.context.posEntryDraft(), { code: "Z001", size: "41", quantity: "2" });
+  h.handle(async () => ({ data: [row("Z001", [{ id: "v41", size: "41", current_stock: 4 }])], error: null }));
+  h.context.renderCartWorkspace(h.context.state.carts[0]);
+  await tick();
+  assert.equal(h.elements.productSearch.value, "Z001");
+  assert.equal(h.elements.productQty.value, "2");
+  assert.equal(h.elements.productSize.disabled, false);
+  assert.match(h.elements.productSize.innerHTML, /value="41" selected/);
+  // Another navigation redraw replaces the inputs but keeps the same draft.
+  h.context.renderCartWorkspace(h.context.state.carts[0]);
+  await tick();
+  assert.equal(h.elements.productSearch.value, "Z001");
+  assert.match(h.elements.productSize.innerHTML, /value="41" selected/);
+  assert.equal(h.added.length, 0);
+});
 
 test("busca prefijos en Supabase aunque no haya productos precargados", async () => {
   const h = setup();
